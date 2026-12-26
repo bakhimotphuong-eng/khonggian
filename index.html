@@ -1,0 +1,536 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vẽ hình không gian 11</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial;background:#eef2f7;color:#1e293b}
+header{background:#172554;color:white;padding:16px;font-size:20px;font-weight:bold}
+.app{display:flex;height:calc(100vh - 54px)}
+aside{width:235px;background:white;padding:12px;overflow:auto;border-right:1px solid #ddd}
+h3{font-size:14px;margin:14px 0 7px}
+button{display:block;width:100%;padding:10px;margin:4px 0;border:1px solid #ddd;border-radius:7px;background:white;text-align:left;cursor:pointer}
+button:hover,button.active{background:#dbeafe;border-color:#2563eb}
+input{width:100%;padding:9px;margin:4px 0;border:1px solid #ccc;border-radius:5px}
+#view{flex:1;position:relative;min-width:0;overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none}
+#status{position:absolute;bottom:10px;left:10px;background:white;padding:10px;border-radius:7px;font-size:13px;pointer-events:none}
+#help{position:absolute;top:10px;right:10px;background:#ffffffdd;padding:10px;border-radius:7px;font-size:12px;line-height:1.7;pointer-events:none}
+@media(max-width:600px){
+ aside{width:145px;padding:7px}
+ button{font-size:12px;padding:8px 4px}
+ header{font-size:16px}
+ #help{font-size:10px}
+}
+</style>
+</head>
+<body>
+
+<header>📐 VẼ HÌNH KHÔNG GIAN 11</header>
+
+<div class="app">
+<aside>
+
+<h3>🛠 CÔNG CỤ</h3>
+<button id="rotate" class="active" onclick="setMode('rotate')">🔄 Xoay hình 3D</button>
+<button id="move" onclick="setMode('move')">✋ Di chuyển điểm</button>
+<button id="point" onclick="setMode('point')">📍 Thêm điểm</button>
+<button id="line" onclick="setMode('line')">📏 Nối hai điểm</button>
+<button id="plane" onclick="setMode('plane')">▱ Mặt phẳng qua 3 điểm</button>
+<button id="delete" onclick="setMode('delete')">🗑 Xóa điểm</button>
+
+<h3>📍 TẠO ĐIỂM</h3>
+<input id="pname" placeholder="Tên điểm (A)">
+<input id="px" type="number" placeholder="X" value="0">
+<input id="py" type="number" placeholder="Y" value="0">
+<input id="pz" type="number" placeholder="Z" value="0">
+<button onclick="addFromInput()">+ Thêm điểm</button>
+
+<h3>📦 HÌNH MẪU</h3>
+<button onclick="pyramid()">🔺 Hình chóp S.ABCD</button>
+<button onclick="cube()">🧊 Hình lập phương</button>
+<button onclick="prism()">📦 Lăng trụ tam giác</button>
+
+<h3>⚙️ THAO TÁC</h3>
+<button onclick="undo()">↩ Hoàn tác</button>
+<button onclick="clearAll()">🗑 Xóa tất cả</button>
+<button onclick="resetView()">🎯 Góc nhìn ban đầu</button>
+
+</aside>
+
+<div id="view">
+<canvas id="canvas"></canvas>
+<div id="status">Chế độ: Xoay hình 3D</div>
+<div id="help">
+Kéo chuột: Xoay hình<br>
+Lăn chuột: Phóng to<br>
+Chọn điểm: Thao tác
+</div>
+</div>
+</div>
+
+<script>
+// ==================================
+// HÌNH HỌC KHÔNG GIAN 11 - JS THUẦN
+// ==================================
+
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+
+let W=0,H=0;
+let scale=65;
+let yaw=0.7;
+let pitch=0.55;
+let mode='rotate';
+
+let points={};
+let lines=[];
+let planes=[];
+let selected=[];
+let history=[];
+let dragging=null;
+let rotating=false;
+let lastX=0,lastY=0;
+let moved=false;
+
+function resize(){
+ const r=canvas.getBoundingClientRect();
+ const dpr=Math.min(window.devicePixelRatio||1,2);
+ W=r.width;H=r.height;
+ canvas.width=Math.round(W*dpr);
+ canvas.height=Math.round(H*dpr);
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ draw();
+}
+window.addEventListener('resize',resize);
+
+// Chiếu tọa độ 3D thành 2D
+function project(p){
+ const cy=Math.cos(yaw),sy=Math.sin(yaw);
+ const cp=Math.cos(pitch),sp=Math.sin(pitch);
+
+ const u=p.x*cy-p.z*sy;
+ const depth=p.x*sy+p.z*cy;
+ const v=p.y*cp-depth*sp;
+
+ return {
+  x:W/2+u*scale,
+  y:H/2-v*scale,
+  depth:depth
+ };
+}
+
+// Chuyển tọa độ màn hình thành tọa độ 3D
+function unproject(sx,sy,z=0){
+ const cy=Math.cos(yaw),syaw=Math.sin(yaw);
+ const cp=Math.cos(pitch),sp=Math.sin(pitch);
+
+ const u=(sx-W/2)/scale;
+ const v=-(sy-H/2)/scale;
+
+ const x=(u+z*syaw)/cy;
+ const depth=x*syaw+z*cy;
+ const y=(v+depth*sp)/cp;
+
+ return {x,y,z};
+}
+
+function drawLine(a,b,color='#94a3b8',width=1,dash=[]){
+ const A=project(a),B=project(b);
+ ctx.beginPath();
+ ctx.setLineDash(dash);
+ ctx.moveTo(A.x,A.y);
+ ctx.lineTo(B.x,B.y);
+ ctx.strokeStyle=color;
+ ctx.lineWidth=width;
+ ctx.stroke();
+ ctx.setLineDash([]);
+}
+
+function drawGrid(){
+ // Lưới mặt phẳng tọa độ
+ for(let i=-10;i<=10;i++){
+  drawLine({x:i,y:0,z:-10},{x:i,y:0,z:10},'#e2e8f0');
+  drawLine({x:-10,y:0,z:i},{x:10,y:0,z:i},'#e2e8f0');
+ }
+
+ // Trục tọa độ
+ drawLine({x:-10,y:0,z:0},{x:10,y:0,z:0},'#ef4444',2);
+ drawLine({x:0,y:-10,z:0},{x:0,y:10,z:0},'#16a34a',2);
+ drawLine({x:0,y:0,z:-10},{x:0,y:0,z:10},'#2563eb',2);
+
+ const labels=[
+  [{x:10,y:0,z:0},'X','#ef4444'],
+  [{x:0,y:10,z:0},'Y','#16a34a'],
+  [{x:0,y:0,z:10},'Z','#2563eb']
+ ];
+ labels.forEach(([p,t,c])=>{
+  const q=project(p);
+  ctx.fillStyle=c;
+  ctx.font='bold 14px Arial';
+  ctx.fillText(t,q.x+5,q.y-5);
+ });
+}
+
+function drawPlanes(){
+ planes.forEach(p=>{
+  const coords=p.names.map(n=>points[n]).filter(Boolean);
+  if(coords.length!==3)return;
+
+  ctx.beginPath();
+  coords.forEach((v,i)=>{
+   const q=project(v);
+   if(i===0)ctx.moveTo(q.x,q.y);
+   else ctx.lineTo(q.x,q.y);
+  });
+  ctx.closePath();
+  ctx.fillStyle='rgba(14,165,233,0.22)';
+  ctx.fill();
+  ctx.strokeStyle='#0284c7';
+  ctx.lineWidth=1.5;
+  ctx.stroke();
+ });
+}
+
+function drawLines(){
+ lines.forEach(l=>{
+  if(!points[l.a]||!points[l.b])return;
+
+  drawLine(points[l.a],points[l.b],
+   l.dashed?'#64748b':'#2563eb',
+   2,l.dashed?[7,5]:[]);
+ });
+}
+
+function drawPoints(){
+ const sorted=Object.entries(points).sort((a,b)=>
+  project(a[1]).depth-project(b[1]).depth
+ );
+
+ sorted.forEach(([name,p])=>{
+  const q=project(p);
+  ctx.beginPath();
+  ctx.arc(q.x,q.y,5,0,Math.PI*2);
+  ctx.fillStyle=selected.includes(name)?'#22c55e':'#ef4444';
+  ctx.fill();
+
+  ctx.strokeStyle='white';
+  ctx.lineWidth=1.5;
+  ctx.stroke();
+
+  ctx.fillStyle='#1e40af';
+  ctx.font='bold 15px Arial';
+  ctx.fillText(name,q.x+8,q.y-8);
+ });
+}
+
+function draw(){
+ ctx.clearRect(0,0,W,H);
+ ctx.fillStyle='#ffffff';
+ ctx.fillRect(0,0,W,H);
+ drawGrid();
+ drawPlanes();
+ drawLines();
+ drawPoints();
+}
+
+// Lịch sử
+function saveHistory(){
+ history.push(JSON.stringify({
+  points,lines,planes
+ }));
+ if(history.length>50)history.shift();
+}
+
+function undo(){
+ if(!history.length)return alert('Không còn thao tác để hoàn tác!');
+ const s=JSON.parse(history.pop());
+ points=s.points;
+ lines=s.lines;
+ planes=s.planes;
+ selected=[];
+ draw();
+}
+
+// Thêm điểm
+function createPoint(name,x,y,z){
+ if(!name||points[name])return false;
+ points[name]={x:Number(x),y:Number(y),z:Number(z)};
+ return true;
+}
+
+function addFromInput(){
+ const name=document.getElementById('pname').value.trim();
+ const x=Number(document.getElementById('px').value);
+ const y=Number(document.getElementById('py').value);
+ const z=Number(document.getElementById('pz').value);
+
+ if(!name)return alert('Bạn chưa nhập tên điểm!');
+ if(points[name])return alert('Tên điểm đã tồn tại!');
+
+ saveHistory();
+ createPoint(name,x,y,z);
+ draw();
+}
+
+// Nối đường
+function connect(a,b,dashed=false){
+ if(!points[a]||!points[b]||a===b)return;
+ if(lines.some(l=>
+  (l.a===a&&l.b===b)||(l.a===b&&l.b===a)
+ ))return;
+
+ lines.push({a,b,dashed});
+}
+
+// Tạo mặt phẳng tam giác
+function createPlane(a,b,c){
+ if(!points[a]||!points[b]||!points[c])return;
+
+ const A=points[a],B=points[b],C=points[c];
+ const ux=B.x-A.x,uy=B.y-A.y,uz=B.z-A.z;
+ const vx=C.x-A.x,vy=C.y-A.y,vz=C.z-A.z;
+
+ const nx=uy*vz-uz*vy;
+ const ny=uz*vx-ux*vz;
+ const nz=ux*vy-uy*vx;
+
+ if(Math.hypot(nx,ny,nz)<0.00001){
+  alert('Ba điểm thẳng hàng, không tạo được mặt phẳng!');
+  return;
+ }
+
+ planes.push({names:[a,b,c]});
+}
+
+// Công cụ
+function setMode(m){
+ mode=m;
+ selected=[];
+ dragging=null;
+ rotating=false;
+
+ document.querySelectorAll('aside button').forEach(b=>b.classList.remove('active'));
+ document.getElementById(m).classList.add('active');
+
+ const names={
+  rotate:'Xoay hình 3D',
+  move:'Di chuyển điểm',
+  point:'Thêm điểm',
+  line:'Nối hai điểm',
+  plane:'Tạo mặt phẳng',
+  delete:'Xóa điểm'
+ };
+
+ document.getElementById('status').innerText='Chế độ: '+names[m];
+ draw();
+}
+
+function nearestPoint(x,y){
+ let best=null,dist=15;
+
+ for(const [name,p] of Object.entries(points)){
+  const q=project(p);
+  const d=Math.hypot(q.x-x,q.y-y);
+  if(d<dist){
+   dist=d;
+   best=name;
+  }
+ }
+ return best;
+}
+
+// Chuột
+canvas.addEventListener('pointerdown',e=>{
+ const r=canvas.getBoundingClientRect();
+ lastX=e.clientX-r.left;
+ lastY=e.clientY-r.top;
+ moved=false;
+
+ if(mode==='rotate'){
+  rotating=true;
+  canvas.setPointerCapture(e.pointerId);
+  return;
+ }
+
+ if(mode==='move'){
+  const n=nearestPoint(lastX,lastY);
+  if(n){
+   saveHistory();
+   dragging=n;
+   canvas.setPointerCapture(e.pointerId);
+  }
+ }
+});
+
+canvas.addEventListener('pointermove',e=>{
+ const r=canvas.getBoundingClientRect();
+ const x=e.clientX-r.left;
+ const y=e.clientY-r.top;
+
+ if(rotating){
+  const dx=x-lastX,dy=y-lastY;
+  if(Math.abs(dx)+Math.abs(dy)>1)moved=true;
+  yaw+=dx*0.009;
+  pitch=Math.max(-1.45,Math.min(1.45,pitch+dy*0.009));
+  lastX=x;lastY=y;
+  draw();
+ }
+
+ if(dragging){
+  if(Math.hypot(x-lastX,y-lastY)>1)moved=true;
+  const old=points[dragging];
+  const p=unproject(x,y,old.z);
+  points[dragging]=p;
+  lastX=x;lastY=y;
+  draw();
+ }
+});
+
+function stopDrag(){
+ rotating=false;
+ dragging=null;
+}
+canvas.addEventListener('pointerup',stopDrag);
+canvas.addEventListener('pointercancel',stopDrag);
+
+canvas.addEventListener('click',e=>{
+ if(moved)return;
+
+ const r=canvas.getBoundingClientRect();
+ const x=e.clientX-r.left;
+ const y=e.clientY-r.top;
+
+ if(mode==='point'){
+  const p=unproject(x,y,0);
+  let i=0,name;
+  do{
+   name=String.fromCharCode(65+i++);
+  }while(points[name]&&i<26);
+  if(i>=26)name='P'+Date.now();
+
+  saveHistory();
+  createPoint(name,Math.round(p.x*10)/10,
+   Math.round(p.y*10)/10,0);
+  draw();
+  return;
+ }
+
+ const n=nearestPoint(x,y);
+ if(!n)return;
+
+ if(mode==='delete'){
+  saveHistory();
+  delete points[n];
+  lines=lines.filter(l=>l.a!==n&&l.b!==n);
+  planes=planes.filter(p=>!p.names.includes(n));
+  selected=[];
+  draw();
+  return;
+ }
+
+ if(mode==='line'||mode==='plane'){
+  if(selected.includes(n))return;
+  selected.push(n);
+
+  if(mode==='line'&&selected.length===2){
+   saveHistory();
+   connect(selected[0],selected[1]);
+   selected=[];
+  }
+
+  if(mode==='plane'&&selected.length===3){
+   saveHistory();
+   createPlane(...selected);
+   selected=[];
+  }
+  draw();
+ }
+});
+
+// Zoom
+canvas.addEventListener('wheel',e=>{
+ e.preventDefault();
+ scale*=e.deltaY>0?0.9:1.1;
+ scale=Math.max(15,Math.min(180,scale));
+ draw();
+},{passive:false});
+
+// Hình mẫu
+function loadShape(pts,edges,faces=[]){
+ saveHistory();
+ points={};
+ lines=[];
+ planes=[];
+ selected=[];
+
+ pts.forEach(p=>createPoint(...p));
+ edges.forEach(e=>connect(...e));
+ faces.forEach(f=>createPlane(...f));
+
+ draw();
+}
+
+function pyramid(){
+ loadShape([
+  ['A',-2,0,-2],['B',2,0,-2],
+  ['C',2,0,2],['D',-2,0,2],
+  ['S',0,4,0]
+ ],[
+  ['A','B'],['B','C'],['C','D'],['D','A'],
+  ['S','A'],['S','B'],['S','C'],['S','D']
+ ],[
+  ['A','B','S'],['B','C','S'],
+  ['C','D','S'],['D','A','S'],['A','B','C']
+ ]);
+}
+
+function cube(){
+ loadShape([
+  ['A',-2,0,-2],['B',2,0,-2],
+  ['C',2,0,2],['D',-2,0,2],
+  ['A1',-2,4,-2],['B1',2,4,-2],
+  ['C1',2,4,2],['D1',-2,4,2]
+ ],[
+  ['A','B'],['B','C'],['C','D'],['D','A'],
+  ['A1','B1'],['B1','C1'],['C1','D1'],['D1','A1'],
+  ['A','A1'],['B','B1'],['C','C1'],['D','D1']
+ ]);
+}
+
+function prism(){
+ loadShape([
+  ['A',-2,0,0],['B',2,0,0],['C',0,0,3],
+  ['A1',-2,3,0],['B1',2,3,0],['C1',0,3,3]
+ ],[
+  ['A','B'],['B','C'],['C','A'],
+  ['A1','B1'],['B1','C1'],['C1','A1'],
+  ['A','A1'],['B','B1'],['C','C1']
+ ]);
+}
+
+function clearAll(){
+ if(!confirm('Bạn muốn xóa toàn bộ hình?'))return;
+ saveHistory();
+ points={};
+ lines=[];
+ planes=[];
+ selected=[];
+ draw();
+}
+
+function resetView(){
+ yaw=.7;
+ pitch=.55;
+ scale=65;
+ draw();
+}
+
+// Khởi động
+resize();
+</script>
+</body>
+</html>
